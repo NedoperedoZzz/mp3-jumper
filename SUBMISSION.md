@@ -23,8 +23,8 @@
 - **Ссылка на workflow:** https://github.com/NedoperedoZzz/mp3-jumper/blob/master/.github/workflows/02-project.yml
 - **Как он запускается и что использует на входе:** Запускается вручную (`workflow_dispatch`). На входе генерирует собственные тестовые MP3-файлы (синусоиды) с помощью FFmpeg.
 - **Какая полезная работа выполняется:** Вызывает реальную функцию `merge_audio` из кода проекта для склейки сгенерированных аудиофайлов.
-- **Ссылка на успешный запуск:** https://github.com/NedoperedoZzz/mp3-jumper/actions/runs/45838730312
-- **Ссылка на артефакт, сайт, отчёт или другой результат:** [Демо-микс из синусоид](https://github.com/NedoperedoZzz/mp3-jumper/actions/runs/45838730312/artifacts/15127247837) | [Сайт](https://nedoperedozzz.github.io/mp3-jumper/)
+- **Ссылка на успешный запуск:** https://github.com/NedoperedoZzz/mp3-jumper/actions/runs/47637742396
+- **Ссылка на артефакт, сайт, отчёт или другой результат:** [Демо-микс из синусоид](https://github.com/NedoperedoZzz/mp3-jumper/actions/runs/47637742396/artifacts/15981764419) | [Сайт](https://nedoperedozzz.github.io/mp3-jumper/)
 - **Где увидеть результат, созданный CI, а не просто лог:** В нижней части страницы успешного запуска Project CI находится блок **Artifacts**, откуда можно скачать архив `demo-mix-result` с готовым файлом `demo_mix.mp3`.
 
 ## Декларация моделей ИИ
