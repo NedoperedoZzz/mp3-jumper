@@ -1,20 +1,24 @@
+import json
 import os
 import shutil
+import subprocess
+import time
 import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.audio import merge_audio
+from app.audio import HAS_PYCROSSFADE, merge_audio
 from app.llm import LLMUnavailable, generate_mix_title, llm_status
 from app.metadata import extract_metadata, format_prompt_metadata
 
 app = FastAPI()
-TEMP_DIR = Path("temp")
-TEMP_DIR.mkdir(exist_ok=True)
+TEMP_DIR = Path("temp/mixes")
+TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 # Фронтенд может лежать на GitHub Pages, а этот API — на Render/Fly/VPS.
 # Тогда браузер идёт сюда с другого origin, и без CORS он получит отказ.
@@ -31,17 +35,15 @@ if ALLOWED_ORIGINS:
         allow_headers=["*"],
     )
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
-
 
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
     return FileResponse("static/favicon.ico")
 
 
-@app.get("/")
-def read_root():
-    return FileResponse("static/index.html")
+@app.get("/style.css", include_in_schema=False)
+def stylesheet():
+    return FileResponse("static/style.css")
 
 
 @app.get("/api/health")
@@ -49,53 +51,71 @@ def health():
     """Проверка живости для фронтенда: работает ли склейка и настроена ли модель."""
     return {
         "status": "ok",
-        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "ffmpeg": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
+        "smart": HAS_PYCROSSFADE,
         "cors_enabled": bool(ALLOWED_ORIGINS),
         "llm": llm_status(),
     }
 
 
 @app.post("/api/merge")
-async def merge_files(
-    files: list[UploadFile] = File(...), use_smart: str = Form("false")
-):
+def merge_files(files: list[UploadFile] = File(...), use_smart: str = Form("false")):
+    if any(not (f.filename or "").lower().endswith(".mp3") for f in files):
+        return JSONResponse(status_code=400, content={"error": "Выберите MP3-файлы."})
+
+    # На Render нет постоянного диска. Убираем старые результаты при новой склейке.
+    cutoff = time.time() - 3600
+    for mix in TEMP_DIR.glob("*/mix.mp3"):
+        try:
+            if mix.stat().st_mtime < cutoff:
+                shutil.rmtree(mix.parent)
+        except OSError:
+            continue
+
     session_id = str(uuid.uuid4())
-    session_dir = TEMP_DIR / session_id
-    session_dir.mkdir()
+    with TemporaryDirectory(dir=TEMP_DIR.parent) as tmp:
+        work = Path(tmp)
+        result = work / "result"
+        result.mkdir()
+        paths = []
+        metadata = []
+        for i, upload in enumerate(files):
+            # Имена на диске не зависят от клиента, даже для одноимённых треков.
+            path = work / f"{i}.mp3"
+            with path.open("wb") as buffer:
+                shutil.copyfileobj(upload.file, buffer)
+            paths.append(path)
+            tags = extract_metadata(path)
+            if tags["title"] == path.stem:
+                tags["title"] = Path(upload.filename).stem
+            metadata.append(tags)
 
-    saved_paths = []
-    metadata_list = []
-
-    for file in files:
-        file_path = session_dir / file.filename
-        with file_path.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-        saved_paths.append(file_path)
-        metadata_list.append(extract_metadata(file_path))
-
-    output_path = session_dir / "mix.mp3"
-
-    # Передаем флаг в функцию склейки
-    is_smart = use_smart.lower() == "true"
-    # Получаем тайм-коды
-    timestamps_data = merge_audio(saved_paths, output_path, use_smart=is_smart)
-
-    # Сохраняем их в файл
-    import json
-
-    (session_dir / "timestamps.json").write_text(
-        json.dumps(timestamps_data, ensure_ascii=False), encoding="utf-8"
-    )
-
-    (session_dir / "meta.txt").write_text(
-        format_prompt_metadata(metadata_list), encoding="utf-8"
-    )
-
+        try:
+            times = merge_audio(
+                paths, result / "mix.mp3", use_smart=use_smart.lower() == "true"
+            )
+        except (subprocess.CalledProcessError, ValueError):
+            return JSONResponse(
+                status_code=400, content={"error": "Проверьте содержимое MP3-файлов."}
+            )
+        for item, upload in zip(times, files):
+            item["track"] = Path(upload.filename).name
+        (result / "timestamps.json").write_text(
+            json.dumps(times, ensure_ascii=False), encoding="utf-8"
+        )
+        (result / "meta.txt").write_text(
+            format_prompt_metadata(metadata), encoding="utf-8"
+        )
+        result.rename(TEMP_DIR / session_id)
     return {"session_id": session_id, "status": "success"}
 
 
 @app.post("/api/generate-title")
-async def generate_title(session_id: str = Form(...), temperature: float = Form(0.7)):
+def generate_title(session_id: str = Form(...), temperature: float = Form(0.7)):
+    try:
+        session_id = str(uuid.UUID(session_id))
+    except ValueError:
+        return JSONResponse(status_code=404, content={"error": "Session not found"})
     meta_file = TEMP_DIR / session_id / "meta.txt"
     if not meta_file.exists():
         return JSONResponse(status_code=404, content={"error": "Session not found"})
@@ -110,16 +130,16 @@ async def generate_title(session_id: str = Form(...), temperature: float = Form(
 
 
 @app.get("/api/timestamps/{session_id}")
-def get_timestamps(session_id: str):
-    ts_path = TEMP_DIR / session_id / "timestamps.json"
+def get_timestamps(session_id: uuid.UUID):
+    ts_path = TEMP_DIR / str(session_id) / "timestamps.json"
     if not ts_path.exists():
         return JSONResponse(status_code=404, content={"error": "Not found"})
     return FileResponse(ts_path, media_type="application/json")
 
 
 @app.get("/api/download/{session_id}")
-def download_mix(session_id: str, filename: str = "my_mix.mp3"):
-    mix_path = TEMP_DIR / session_id / "mix.mp3"
+def download_mix(session_id: uuid.UUID, filename: str = "my_mix.mp3"):
+    mix_path = TEMP_DIR / str(session_id) / "mix.mp3"
     if not mix_path.exists():
         return JSONResponse(status_code=404, content={"error": "Mix not found"})
     return FileResponse(
@@ -130,8 +150,5 @@ def download_mix(session_id: str, filename: str = "my_mix.mp3"):
     )
 
 
-# Раздаём статику и от корня, чтобы относительные пути в index.html
-# (style.css, script.js, favicon.ico) работали одинаково локально через
-# uvicorn и на GitHub Pages. Монтируем в самом конце: все /api/* маршруты
-# зарегистрированы выше и имеют приоритет.
-app.mount("/", StaticFiles(directory="static", html=True), name="static-root")
+# Регистрируем последним, чтобы маршруты API имели приоритет.
+app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")

@@ -17,6 +17,8 @@ def get_duration(file_path: Path) -> float:
     """Получает длительность аудиофайла в секундах через ffprobe."""
     cmd = [
         "ffprobe",
+        "-f",
+        "mp3",
         "-v",
         "error",
         "-show_entries",
@@ -55,12 +57,9 @@ def _merge_with_ffmpeg_fallback(
     input_files: list[Path], output_file: Path, crossfade_sec: float
 ):
     """Надёжный fallback через чистый FFmpeg, если pyCrossfade не сработал."""
-    min_duration = min(get_duration(f) for f in input_files)
-    safe_crossfade = min(crossfade_sec, min_duration / 2)
-
     cmd = ["ffmpeg", "-y"]
     for f in input_files:
-        cmd.extend(["-i", str(f)])
+        cmd.extend(["-f", "mp3", "-i", str(f)])
 
     filter_parts = []
     for i in range(1, len(input_files)):
@@ -68,7 +67,7 @@ def _merge_with_ffmpeg_fallback(
         in2 = f"[{i}:a]"
         out = f"[a{i}]"
         filter_parts.append(
-            f"{in1}{in2}acrossfade=d={safe_crossfade:.2f}:c1=tri:c2=tri{out}"
+            f"{in1}{in2}acrossfade=d={crossfade_sec:.2f}:c1=tri:c2=tri{out}"
         )
 
     filter_str = ";".join(filter_parts)
@@ -96,13 +95,10 @@ def merge_audio(
     # Считаем тайм-коды
     timestamps = []
     current_time = 0.0
-    for i, f in enumerate(input_files):
-        duration = get_duration(f)
-        # Защита от слишком коротких треков
-        actual_crossfade = (
-            min(crossfade_sec, duration / 2) if i < len(input_files) - 1 else 0
-        )
-
+    durations = [get_duration(f) for f in input_files]
+    # FFmpeg использует один переход, ограниченный самым коротким треком.
+    actual_crossfade = min(crossfade_sec, min(durations) / 2)
+    for f, duration in zip(input_files, durations):
         end_time = current_time + duration
         timestamps.append(
             {
@@ -124,5 +120,5 @@ def merge_audio(
         if success:
             return timestamps
 
-    _merge_with_ffmpeg_fallback(input_files, output_file, crossfade_sec)
+    _merge_with_ffmpeg_fallback(input_files, output_file, actual_crossfade)
     return timestamps

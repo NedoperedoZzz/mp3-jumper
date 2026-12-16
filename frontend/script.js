@@ -1,47 +1,37 @@
-// Базовый URL бэкенда. Задаётся в index.html (window.MP3_API_BASE).
-// GitHub Pages умеет отдавать только статику, поэтому реальный FastAPI
-// должен жить на другом хостинге (Render/Fly/Railway/VPS) и быть
-// разрешён в CORS. Пустая строка = тот же источник (локальная разработка).
-const API_BASE = (window.MP3_API_BASE ?? "").replace(/\/+$/, "");
-const apiUrl = (path) => `${API_BASE}${path}`;
+const mergeBtn = document.getElementById('mergeBtn');
+const addBtn = document.getElementById('addBtn');
+const fileInput = document.getElementById('fileInput');
+const badge = document.getElementById('backendStatus');
+const generateBtn = document.getElementById('generateTitleBtn');
+let backendOnline = false;
+let busy = false;
 
-// --- Состояние бэкенда -------------------------------------------------
-// Страница умеет жить отдельно от API (GitHub Pages), поэтому честно
-// сообщаем, есть ли рядом FastAPI: /api/health отвечает за склейку и за то,
-// настроена ли LLM (Render/Fly локальный Ollama иметь не может в принципе).
-let backendOnline = null;
-let llmReady = false;
-
-function setBackendStatus(text, kind) {
-    const badge = document.getElementById('backendStatus');
-    if (!badge) return;
-    badge.textContent = text;
-    badge.className = `backend-status backend-status--${kind}`;
+function updateControls() {
+    mergeBtn.disabled = busy || !backendOnline || selectedFiles.length < 2;
+    addBtn.disabled = busy;
+    document.getElementById('fileList').inert = busy;
+    document.getElementById('smartMode').disabled = busy;
 }
 
 async function checkBackend() {
-    setBackendStatus('Проверяю соединение с бэкендом\u2026', 'checking');
+    badge.textContent = 'Проверяем связь с сервером…';
     try {
-        const res = await fetch(apiUrl('/api/health'), { method: 'GET' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await fetch('/api/health', {cache: 'no-store'});
+        if (!res.ok) throw new Error();
         const info = await res.json();
-        backendOnline = true;
-        llmReady = !!(info.llm && info.llm.configured);
-        if (!info.ffmpeg) {
-            setBackendStatus('Бэкенд на связи, но на сервере нет FFmpeg — склейка невозможна.', 'warn');
-        } else if (llmReady) {
-            setBackendStatus(`Бэкенд на связи. ИИ: ${info.llm.provider}/${info.llm.model}.`, 'ok');
-        } else {
-            setBackendStatus(`Склейка работает. ИИ выключен: ${info.llm.reason || 'модель не настроена'}.`, 'warn');
-        }
-    } catch (err) {
+        backendOnline = !!info.ffmpeg;
+        generateBtn.hidden = !info.llm?.configured;
+        document.getElementById('smartOption').hidden = !info.smart;
+        badge.className = 'backend-status backend-status--' + (backendOnline ? 'ok' : 'warn');
+        badge.textContent = backendOnline
+            ? 'Сервер готов к склейке MP3.'
+            : 'На сервере недоступен FFmpeg. Нажмите здесь, чтобы повторить проверку.';
+    } catch {
         backendOnline = false;
-        llmReady = false;
-        const reason = API_BASE
-            ? `Бэкенд ${API_BASE} не отвечает (${err.message}). Это может быть сон бесплатного тарифа после простоя или запрет CORS. Повторите проверку.`
-            : 'Бэкенд не подключён (window.MP3_API_BASE пуст): страница работает как витрина. Склейка и ИИ требуют запущенного FastAPI — см. docs/BACKEND.md.';
-        setBackendStatus(reason + ' Нажмите на строку, чтобы проверить снова.', 'off');
+        badge.className = 'backend-status backend-status--off';
+        badge.textContent = 'Сервер не отвечает. Нажмите здесь, чтобы повторить проверку.';
     }
+    updateControls();
 }
 
 async function errorFromResponse(res) {
@@ -58,7 +48,8 @@ let currentSessionId = null;
 let selectedFiles = [];
 
 // 1. Загрузка файлов
-document.getElementById('fileInput').addEventListener('change', (e) => {
+addBtn.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', (e) => {
     const newFiles = Array.from(e.target.files);
     selectedFiles = selectedFiles.concat(newFiles);
     e.target.value = '';
@@ -75,16 +66,17 @@ function renderFileList() {
         li.dataset.index = index;
         li.innerHTML = `
             <span class="drag-icon">≡</span>
-            <span class="track-title"><b>${index + 1}.</b> ${file.name}</span>
+            <span class="track-title"><b>${index + 1}.</b> </span>
             <span class="delete-btn" title="Удалить трек" onclick="removeFile(event, ${index})">🗑️</span>
         `;
+        li.querySelector('.track-title').append(file.name);
         li.addEventListener('dragstart', handleDragStart);
         li.addEventListener('dragover', handleDragOver);
         li.addEventListener('drop', handleDrop);
         li.addEventListener('dragend', handleDragEnd);
         list.appendChild(li);
     });
-    document.getElementById('mergeBtn').disabled = selectedFiles.length < 2;
+    updateControls();
 }
 
 function removeFile(event, index) {
@@ -110,7 +102,7 @@ function handleDragOver(e) {
 }
 function handleDrop(e) {
     if (e.stopPropagation) e.stopPropagation();
-    if (dragSrcEl !== this) {
+    if (dragSrcEl && dragSrcEl !== this) {
         const oldIndex = parseInt(dragSrcEl.dataset.index);
         const newIndex = parseInt(this.dataset.index);
         const movedItem = selectedFiles.splice(oldIndex, 1)[0];
@@ -120,6 +112,7 @@ function handleDrop(e) {
     return false;
 }
 function handleDragEnd(e) {
+    dragSrcEl = null;
     this.classList.remove('dragging');
 }
 
@@ -133,20 +126,24 @@ document.getElementById('mergeBtn').addEventListener('click', async () => {
     selectedFiles.forEach(file => formData.append('files', file));
     formData.append('use_smart', smartMode ? 'true' : 'false');
 
+    busy = true;
+    updateControls();
     btn.style.display = 'none';
     progress.style.display = 'block';
 
     try {
-        const res = await fetch(apiUrl('/api/merge'), { method: 'POST', body: formData });
+        const res = await fetch('/api/merge', { method: 'POST', body: formData });
         if (!res.ok) throw new Error(await errorFromResponse(res));
         const data = await res.json();
         currentSessionId = data.session_id;
         progress.style.display = 'none';
 
         document.getElementById('resultSection').style.display = 'block';
-        document.getElementById('audioPlayer').src = apiUrl(`/api/download/${currentSessionId}`);
+        document.getElementById('audioPlayer').src = `/api/download/${currentSessionId}`;
 
-        const tsRes = await fetch(apiUrl(`/api/timestamps/${currentSessionId}`));
+        addBtn.hidden = true;
+        document.getElementById('fileList').hidden = true;
+        const tsRes = await fetch(`/api/timestamps/${currentSessionId}`);
         if (tsRes.ok) {
             const tsData = await tsRes.json();
             const tsDiv = document.getElementById('timestamps');
@@ -158,11 +155,16 @@ document.getElementById('mergeBtn').addEventListener('click', async () => {
                     const s = Math.floor(sec % 60);
                     return `${m}:${s < 10 ? '0' : ''}${s}`;
                 };
-                tsList.innerHTML += `<li style="margin-bottom:5px;">Трек ${i+1} (<span style="color:#fff">${ts.track}</span>): конец в <b>${formatTime(ts.end)}</b></li>`;
+                const row = document.createElement('li');
+                row.textContent = `${formatTime(ts.start)} – ${formatTime(ts.end)} · ${i+1}. ${ts.track}`;
+                tsList.appendChild(row);
             });
             tsDiv.style.display = 'block';
         }
     } catch (err) {
+        if (currentSessionId) return; // Микс доступен даже без тайм-кодов.
+        busy = false;
+        updateControls();
         alert(`Не получилось склеить: ${err.message}`);
         progress.style.display = 'none';
         btn.style.display = 'block';
@@ -180,7 +182,7 @@ document.getElementById('generateTitleBtn').addEventListener('click', async () =
     formData.append('session_id', currentSessionId);
     btn.textContent = "Генерация...";
     try {
-        const res = await fetch(apiUrl('/api/generate-title'), { method: 'POST', body: formData });
+        const res = await fetch('/api/generate-title', { method: 'POST', body: formData });
         if (!res.ok) throw new Error(await errorFromResponse(res));
         const data = await res.json();
         document.getElementById('mixTitle').value = data.title;
@@ -196,18 +198,22 @@ document.getElementById('downloadBtn').addEventListener('click', () => {
     let title = document.getElementById('mixTitle').value.trim();
     if (!title) title = "my_mix";
     if (!title.toLowerCase().endsWith("(mix)")) title += " (Mix)";
-    window.location.href = apiUrl(`/api/download/${currentSessionId}?filename=${encodeURIComponent(title)}.mp3`);
+    window.location.href = `/api/download/${currentSessionId}?filename=${encodeURIComponent(title)}.mp3`;
 });
 
 // Сброс
 document.getElementById('resetBtn').addEventListener('click', () => {
+    busy = false;
+    addBtn.hidden = false;
+    document.getElementById('fileList').hidden = false;
     selectedFiles = [];
     currentSessionId = null;
     document.getElementById('fileInput').value = '';
     renderFileList();
     const audio = document.getElementById('audioPlayer');
     audio.pause();
-    audio.src = '';
+    audio.removeAttribute('src');
+    audio.load();
     document.getElementById('resultSection').style.display = 'none';
     document.getElementById('timestamps').style.display = 'none';
     document.getElementById('mixTitle').value = 'my_mix';

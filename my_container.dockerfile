@@ -1,6 +1,4 @@
-# Образ только для бэкенда: GitHub Pages отдаёт фронтенд, здесь живёт FastAPI.
-# Python 3.11 — та же версия, что в CI (01-quality.yml), чтобы проверки
-# и рантайм совпадали.
+# FastAPI обслуживает сайт и API на одном порту.
 FROM python:3.11-slim
 WORKDIR /app
 
@@ -12,12 +10,15 @@ RUN apt-get update \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Копируем только то, что нужно серверу (тесты, доки и CI в образ не едут)
 COPY app ./app
-COPY static ./static
+COPY frontend ./frontend
+COPY static/style.css static/favicon.ico ./static/
+
+RUN mkdir temp && chown nobody:nogroup temp
+USER nobody
 
 # Render и Fly передают назначенный порт переменной PORT
-ENV PORT=8000
-EXPOSE 8000
+ENV PORT=10000
+EXPOSE 10000
 
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"]

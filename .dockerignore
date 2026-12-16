@@ -1,4 +1,6 @@
-# Содержимое репозитория в образ не нужно: серверу важны только app/ и static/
+# Клиентская версия остаётся на Pages. В образ идут frontend/ и общие ресурсы.
+static/*.js
+static/index.html
 .git
 .gitattributes
 .github

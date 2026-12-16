@@ -3,53 +3,61 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MixMaster</title>
-    <link rel="stylesheet" href="style.css">
+    <title>MixMaster — объединить MP3</title>
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/style.css">
+    <style>
+        [hidden] { display: none !important; }
+        .container { box-sizing: border-box; min-width: 0; }
+        .track-title, #tsList { overflow-wrap: anywhere; }
+        .title-gen { flex-wrap: wrap; align-items: baseline; }
+        .title-gen input { min-width: 0; }
+        #tsList { list-style: none; padding: 0; margin: 0; line-height: 1.7; }
+        #resetBtn { background: #444; color: white; }
+        .hint { color: #bbb; font-size: .9rem; line-height: 1.5; }
+        @media (max-width: 520px) {
+            body { padding: 0; }
+            .container { padding: 18px; }
+            .title-gen input { flex-basis: 100%; }
+        }
+    </style>
+    <script defer src="/script.js"></script>
 </head>
 <body>
-    <h1>MixMaster 🎵</h1>
-    <p>Загрузите MP3-файлы и перетащите их в нужном порядке.</p>
-    <div id="backendStatus" class="backend-status backend-status--checking">
-        Проверяю соединение с бэкендом…
-    </div>
-
-    <input type="file" id="fileInput" accept="audio/mpeg" multiple>
-    <button id="addBtn">+ Добавить MP3 файлы</button>
-
-    <ul id="fileList"></ul>
-
-    <label>
-        <input type="checkbox" id="smartMode">
-        Умные переходы (pyCrossfade)
-        <small>(анализ BPM, может занять несколько минут)</small>
-    </label>
-    <button id="mergeBtn" disabled>Объединить в микс</button>
-
-    <div id="progressContainer" style="display:none;">
-        Идет обработка. Пожалуйста, подождите...
-    </div>
-
-    <div id="resultSection" style="display:none;">
-        <h2>Ваш микс готов!</h2>
-        <audio id="audioPlayer" controls></audio>
-
-        <div id="timestamps" style="display:none;">
-            <h3>Тайм-коды треков:</h3>
-            <ul id="tsList"></ul>
+    <main class="container">
+        <h1>MixMaster 🎵</h1>
+        <p>Добавьте два или больше MP3 и перетащите треки в нужном порядке.</p>
+        <div id="backendStatus" class="backend-status backend-status--checking" role="status">
+            Проверяем связь с сервером…
         </div>
+        <input type="file" id="fileInput" accept=".mp3,audio/mpeg" multiple hidden>
+        <button type="button" class="custom-file-upload" id="addBtn">+ Добавить MP3</button>
+        <ul id="fileList" class="drag-list"></ul>
 
-        <input type="text" id="mixTitle" placeholder="Название микса" value="my_mix">
-        <button id="generateTitleBtn">✨ Сгенерировать ИИ</button>
-        <button id="downloadBtn">Скачать MP3</button>
-        <button id="resetBtn">Создать новый микс</button>
-    </div>
-
-    <script>
-        // Локальная разработка: бэкенд поднят на том же адресе, где и страница
-        // (uvicorn отдаёт static/). Для развёрнутого сайта замените на:
-        //   window.MP3_API_BASE = "https://<ваш-сервер>.onrender.com";
-        window.MP3_API_BASE = "";
-    </script>
-    <script src="script.js"></script>
+        <label id="smartOption" hidden>
+            <input type="checkbox" id="smartMode"> Умные переходы с анализом BPM
+        </label>
+        <p class="hint">При склейке треки отправляются на сервер. После обработки исходники удаляются. Переход между треками длится до 3 секунд.</p>
+        <button id="mergeBtn" disabled>Объединить в микс</button>
+        <div id="progressContainer" style="display:none" role="status">
+            <div class="progress-bar"><div class="progress-fill"></div></div>
+            Загружаем треки и собираем микс на сервере…
+        </div>
+        <section id="resultSection" style="display:none">
+            <h2>Ваш микс готов!</h2>
+            <audio id="audioPlayer" controls></audio>
+            <div id="timestamps">
+                <h3>Тайм-коды треков</h3>
+                <ul id="tsList"></ul>
+            </div>
+            <div class="title-gen">
+                <input type="text" id="mixTitle" aria-label="Название микса" value="my_mix">
+                <button id="generateTitleBtn" hidden>✨ Сгенерировать ИИ</button>
+            </div>
+            <p class="hint">Скачайте микс сейчас. При перезапуске сервера или очистке временных файлов ссылка перестанет работать.</p>
+            <button id="downloadBtn">Скачать MP3</button>
+            <button id="resetBtn">Создать новый микс</button>
+        </section>
+    </main>
 </body>
 </html>
