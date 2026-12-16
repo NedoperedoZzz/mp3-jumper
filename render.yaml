@@ -9,4 +9,8 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: LLM_PROVIDER
-        value: openai
+        value: gigachat
+      - key: GIGACHAT_MODEL
+        value: GigaChat-3-Ultra
+      - key: GIGACHAT_AUTH_KEY
+        sync: false

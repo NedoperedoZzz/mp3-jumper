@@ -3,6 +3,11 @@ const addBtn = document.getElementById('addBtn');
 const fileInput = document.getElementById('fileInput');
 const badge = document.getElementById('backendStatus');
 const generateBtn = document.getElementById('generateTitleBtn');
+const titleInfo = document.getElementById('titleInfo');
+const smartModeInput = document.getElementById('smartMode');
+smartModeInput.addEventListener('change', () => {
+    document.getElementById('modeHint').hidden = smartModeInput.checked;
+});
 let backendOnline = false;
 let busy = false;
 
@@ -21,6 +26,9 @@ async function checkBackend() {
         const info = await res.json();
         backendOnline = !!info.ffmpeg;
         generateBtn.hidden = !info.llm?.configured;
+        titleInfo.hidden = generateBtn.hidden;
+        const model = info.llm?.model || 'ИИ';
+        titleInfo.textContent = `По нажатию кнопки ${model} получит исполнителей и названия первых 20 треков. Если названия нет, используем имя файла. Аудио модели не отправляется.`;
         document.getElementById('smartOption').hidden = !info.smart;
         badge.className = 'backend-status backend-status--' + (backendOnline ? 'ok' : 'warn');
         badge.textContent = backendOnline
@@ -28,6 +36,7 @@ async function checkBackend() {
             : 'На сервере недоступен FFmpeg. Нажмите здесь, чтобы повторить проверку.';
     } catch {
         backendOnline = false;
+        generateBtn.hidden = titleInfo.hidden = true;
         badge.className = 'backend-status backend-status--off';
         badge.textContent = 'Сервер не отвечает. Нажмите здесь, чтобы повторить проверку.';
     }
@@ -158,6 +167,13 @@ document.getElementById('mergeBtn').addEventListener('click', async () => {
                 const row = document.createElement('li');
                 row.textContent = `${formatTime(ts.start)} – ${formatTime(ts.end)} · ${i+1}. ${ts.track}`;
                 tsList.appendChild(row);
+                if (smartMode && ts.overlap) {
+                    const join = document.createElement('div');
+                    join.className = 'join';
+                    join.textContent = `↳ Переход ${ts.overlap.toLocaleString('ru-RU')} с` +
+                        (ts.aligned ? ' · по ритму' : ' · плавный');
+                    row.appendChild(join);
+                }
             });
             tsDiv.style.display = 'block';
         }
@@ -180,16 +196,19 @@ document.getElementById('generateTitleBtn').addEventListener('click', async () =
     }
     const formData = new FormData();
     formData.append('session_id', currentSessionId);
-    btn.textContent = "Генерация...";
+    const session = currentSessionId;
+    btn.disabled = true;
+    btn.textContent = "Подбираем название…";
     try {
         const res = await fetch('/api/generate-title', { method: 'POST', body: formData });
         if (!res.ok) throw new Error(await errorFromResponse(res));
         const data = await res.json();
-        document.getElementById('mixTitle').value = data.title;
+        if (session === currentSessionId) document.getElementById('mixTitle').value = data.title;
     } catch (err) {
-        alert(`ИИ не сгенерировал название: ${err.message}`);
+        if (session === currentSessionId) alert(`Не удалось придумать название. ${err.message}`);
     } finally {
-        btn.textContent = "✨ Сгенерировать ИИ";
+        btn.disabled = false;
+        btn.textContent = "✨ Придумать ещё";
     }
 });
 
@@ -208,6 +227,7 @@ document.getElementById('resetBtn').addEventListener('click', () => {
     document.getElementById('fileList').hidden = false;
     selectedFiles = [];
     currentSessionId = null;
+    generateBtn.textContent = "✨ Придумать название";
     document.getElementById('fileInput').value = '';
     renderFileList();
     const audio = document.getElementById('audioPlayer');

@@ -6,17 +6,19 @@ import time
 import uuid
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore
 
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.audio import HAS_PYCROSSFADE, InvalidTrack, merge_audio
+from app.audio import InvalidTrack, merge_audio
 from app.llm import LLMUnavailable, generate_mix_title, llm_status
 from app.metadata import extract_metadata, format_prompt_metadata
 
 app = FastAPI()
+title_slot = BoundedSemaphore(1)
 TEMP_DIR = Path("temp/mixes")
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -49,10 +51,11 @@ def stylesheet():
 @app.get("/api/health")
 def health():
     """Проверка живости для фронтенда: работает ли склейка и настроена ли модель."""
+    ffmpeg = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
     return {
         "status": "ok",
-        "ffmpeg": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
-        "smart": HAS_PYCROSSFADE,
+        "ffmpeg": ffmpeg,
+        "smart": ffmpeg,
         "cors_enabled": bool(ALLOWED_ORIGINS),
         "llm": llm_status(),
     }
@@ -85,10 +88,8 @@ def merge_files(files: list[UploadFile] = File(...), use_smart: str = Form("fals
             with path.open("wb") as buffer:
                 shutil.copyfileobj(upload.file, buffer)
             paths.append(path)
-            tags = extract_metadata(path)
-            if tags["title"] == path.stem:
-                tags["title"] = Path(upload.filename).stem
-            metadata.append(tags)
+            label = Path(upload.filename.replace("\\", "/")).stem
+            metadata.append(extract_metadata(path, label))
 
         try:
             times = merge_audio(
@@ -129,11 +130,18 @@ def generate_title(session_id: str = Form(...), temperature: float = Form(0.7)):
         return JSONResponse(status_code=404, content={"error": "Session not found"})
 
     prompt = meta_file.read_text(encoding="utf-8")
+    if not title_slot.acquire(blocking=False):
+        return JSONResponse(
+            status_code=429,
+            content={"error": "Генерация занята. Повторите чуть позже."},
+        )
     try:
         title = generate_mix_title(prompt, temperature)
     except LLMUnavailable as exc:
         # Не притворяемся успехом: фронт покажет настоящую причину
         return JSONResponse(status_code=503, content={"error": str(exc)})
+    finally:
+        title_slot.release()
     return {"title": title}
 
 

@@ -2,9 +2,9 @@
 FROM python:3.11-slim
 WORKDIR /app
 
-# FFmpeg обязателен для /api/merge; libsndfile и rubberband нужны pyCrossfade.
+# FFmpeg и ffprobe выполняют склейку и анализ ритма.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg libsndfile1 rubberband-cli \
+    && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

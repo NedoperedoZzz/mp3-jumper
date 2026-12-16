@@ -2,18 +2,19 @@
 
 [Основной сайт](https://mp3-jumper.onrender.com/) и [API](https://mp3-jumper.onrender.com/api/health) работают в одном Docker-контейнере.
 FastAPI отдаёт HTML и JavaScript из `frontend/`, а стили и иконку из `static/`.
-Браузер отправляет MP3 на `/api/merge`. FFmpeg выполняет склейку на сервере.
+Браузер отправляет MP3 и M4A на `/api/merge`. FFmpeg выполняет склейку на сервере.
 Отдельный API-адрес и CORS при таком запуске не нужны.
 
 [Резервная версия на Pages](https://nedoperedozzz.github.io/mp3-jumper/) работает автономно. Её публикует `03-pages.yml` из `static/`.
 
-## 1. Кто считает LLM
+## 1. Названия миксов
 
 Генерация названия живёт в `app/llm.py` и вызывается **на стороне сервера**. Модель
 переключается переменными окружения, код от этого не меняется:
 
 | Режим | Переменные | Где считается | Когда выбрать |
 |---|---|---|---|
+| `LLM_PROVIDER=gigachat` | `GIGACHAT_AUTH_KEY`, `GIGACHAT_MODEL`, `GIGACHAT_SCOPE` | GigaChat API | Render |
 | `LLM_PROVIDER=ollama` (по умолчанию) | `OLLAMA_MODEL` (qwen2.5:0.5b), `OLLAMA_HOST` | твоя машина, где запущен `ollama serve` | локальная разработка, `uvicorn` на ноутбуке |
 | `LLM_PROVIDER=openai` | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | провайдер API | любой хостинг, включая Render/Fly free |
 
@@ -25,12 +26,13 @@ FastAPI отдаёт HTML и JavaScript из `frontend/`, а стили и ик�
 | Groq | `https://api.groq.com/openai/v1` | `llama-3.2-1b-preview` |
 | DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` |
 
-Для GigaChat задайте `LLM_PROVIDER=gigachat`, `GIGACHAT_AUTH_KEY` и при необходимости `GIGACHAT_MODEL`.
-Добавляйте секреты только в **Environment** в панели Render.
-При выборе облачной модели для генерации названия сервер отправляет провайдеру метаданные треков.
+### GigaChat 3 Ultra
 
-На Render выбран `LLM_PROVIDER=openai`. Пока не заданы адрес API, ключ и модель, `/api/health` сообщает `llm.configured=false`, а кнопка генерации скрыта. Склейка доступна независимо от модели.
-Если настроенная модель не отвечает, `POST /api/generate-title` возвращает HTTP 503.
+В Render откройте **Environment** и задайте `LLM_PROVIDER=gigachat`. В переменную `GIGACHAT_AUTH_KEY` вставьте ключ авторизации из личного кабинета GigaChat. Оставьте ключ только на сервере. По умолчанию используются `GIGACHAT_MODEL=GigaChat-3-Ultra` и `GIGACHAT_SCOPE=GIGACHAT_API_PERS`.
+
+Сервер получает токен по [схеме авторизации Сбера](https://developers.sber.ru/docs/ru/gigachat/api/reference/rest/gigachat-api) и обращается к [Ultra](https://developers.sber.ru/docs/ru/gigachat/models/gigachat-3-ultra) через `https://api.giga.chat/v1/chat/completions`. Для проверки HTTPS только в клиент GigaChat добавлен [открытый корневой сертификат НУЦ](https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt) из [инструкции провайдера](https://developers.sber.ru/docs/ru/gigachat/certificates). При необходимости укажите свой пакет CA в `GIGACHAT_CA_BUNDLE`.
+
+`llm.configured` в `/api/health` показывает наличие конфигурации. Доступ к модели проверяется при генерации. Кнопка доступна всем посетителям сайта после склейки и расходует квоту владельца ключа. Запрос отправляется по нажатию. Сервер передаёт до 20 пар «исполнитель — название», используя имя файла при отсутствии названия. Загруженные треки модели не передаются. Сервер обрабатывает один запрос генерации за раз.
 
 ## 2. Обновление и запуск на Render
 
@@ -64,7 +66,8 @@ FastAPI отдаёт HTML и JavaScript из `frontend/`, а стили и ик�
 
 - После [15 минут простоя](https://render.com/docs/free) сервис засыпает. Запуск может занять около минуты.
 - Входные файлы удаляются после склейки. При следующей склейке сервер очищает каталоги результатов старше часа. Временный диск также сбрасывается при перезапуске.
-- В образе есть FFmpeg и ffprobe. Библиотека pyCrossfade не входит в зависимости. Интерфейс показывает анализ BPM только при `smart=true` в ответе API.
+- В режиме `use_smart=true` FFmpeg читает до 12 секунд с каждой стороны стыка. По паузам и ритму выбирается длительность перекрытия. Если темп определить не удалось, применяется плавный переход до 4,5 секунды. Сильное расхождение темпов сокращает его до 2 секунд. У коротких треков переход ограничен половиной длительности.
+- В `/api/timestamps/{session_id}` поле `overlap` задаёт секунды перекрытия со следующим треком, `aligned` показывает, применялось ли совмещение по ритму.
 
 ## 3. Альтернатива: Fly.io
 
@@ -93,6 +96,4 @@ curl -fsS "$BASE/api/merge" -F "files=@test1.mp3" -F "files=@test2.mp3"
 
 ## 5. Тесты
 
-`tests/test_llm.py` и `tests/test_api_llm.py` покрывают оба провайдера, отсутствие
-конфигурации, HTTP-ошибку провайдера и то, что 503 возвращается вместо маскирующего
-fallback'а. `pytest tests/ -q` прогоняет всё без сети (транспорт замокан).
+Запустите `pytest tests/ -q`. Тесты обращаются к локальному FFmpeg и имитируют ответы провайдеров моделей. Для запуска ключи не требуются.

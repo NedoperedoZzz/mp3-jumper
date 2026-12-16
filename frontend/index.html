@@ -12,6 +12,11 @@
         .track-title, #tsList { overflow-wrap: anywhere; }
         .title-gen { flex-wrap: wrap; align-items: baseline; }
         .title-gen input { min-width: 0; }
+        #smartOption { display: block; padding: 14px; background: #292929; border-radius: 10px; cursor: pointer; }
+        #smartOption input { accent-color: #1db954; margin: 0 6px 0 0; }
+        #smartOption .hint { display: block; margin: 6px 0 0 23px; }
+        #titleInfo { margin-top: 0; }
+        .join { color: #80d7a1; font-size: .8rem; margin-bottom: 5px; }
         #tsList { list-style: none; padding: 0; margin: 0; line-height: 1.7; }
         #resetBtn { background: #444; color: white; }
         .hint { color: #bbb; font-size: .9rem; line-height: 1.5; }
@@ -35,9 +40,11 @@
         <ul id="fileList" class="drag-list"></ul>
 
         <label id="smartOption" hidden>
-            <input type="checkbox" id="smartMode"> Умные переходы с анализом BPM
+            <input type="checkbox" id="smartMode"><b>Умные переходы</b>
+            <span class="hint">FFmpeg сократит тишину на стыках и подберёт переход до 6 секунд. При близком темпе попробует совместить удары. Это займёт чуть больше времени.</span>
         </label>
-        <p class="hint">При склейке треки отправляются на сервер. После обработки исходники удаляются. Переход между треками длится до 3 секунд.</p>
+        <p class="hint" id="modeHint">Обычный переход длится до 3 секунд.</p>
+        <p class="hint">Треки обрабатываются на сервере. После склейки исходники удаляются.</p>
         <button id="mergeBtn" disabled>Объединить в микс</button>
         <div id="progressContainer" style="display:none" role="status">
             <div class="progress-bar"><div class="progress-fill"></div></div>
@@ -52,8 +59,9 @@
             </div>
             <div class="title-gen">
                 <input type="text" id="mixTitle" aria-label="Название микса" value="my_mix">
-                <button id="generateTitleBtn" hidden>✨ Сгенерировать ИИ</button>
+                <button id="generateTitleBtn" hidden>✨ Придумать название</button>
             </div>
+            <p class="hint" id="titleInfo" hidden></p>
             <p class="hint">Скачайте микс сейчас. При перезапуске сервера или очистке временных файлов ссылка перестанет работать.</p>
             <button id="downloadBtn">Скачать MP3</button>
             <button id="resetBtn">Создать новый микс</button>
