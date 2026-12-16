@@ -1,21 +1,11 @@
-# Бэкенд для опубликованного сайта (GitHub Pages + внешний FastAPI)
+# MixMaster на Render
 
-**Примечание для тех, кто читает этот документ.**
-В репозитории (директория [app/](https://github.com/NedoperedoZzz/mp3-jumper/tree/master/app)) лежит полноценный FastAPI-бэкенд (склейка через FFmpeg, ИИ-названия через Ollama / OpenAI-совместимое API / GigaChat, CORS, тесты, Dockerfile) и тесты к нему (директория [tests/](https://github.com/NedoperedoZzz/mp3-jumper/tree/master/tests)). Однако **текущая опубликованная версия сайта работает в бессерверном режиме**: склейка и кодирование выполняются в браузере посетителя (Web Audio API + lamejs), а ИИ-кнопка отключена. Эта документация описывает бэкенд, чтобы его можно было развернуть на своём сервере после форка репозитория и вернуть серверную склейку и ИИ-генерацию названий. Фронтенд, рабочий в связке с бэком локально или на сервере по ссылке: [frontend/](https://github.com/NedoperedoZzz/mp3-jumper/tree/master/frontend).
+[Основной сайт](https://mp3-jumper.onrender.com/) и [API](https://mp3-jumper.onrender.com/api/health) работают в одном Docker-контейнере.
+FastAPI отдаёт HTML и JavaScript из `frontend/`, а стили и иконку из `static/`.
+Браузер отправляет MP3 на `/api/merge`. FFmpeg выполняет склейку на сервере.
+Отдельный API-адрес и CORS при таком запуске не нужны.
 
-Опубликованная на GitHub Pages страница — это **витрина**: Pages раздаёт только файлы
-(`index.html`, `style.css`, `script.js`), никакой Python там не выполняется. Поэтому
-`/api/merge` и `/api/generate-title` на `https://<user>.github.io/mp3-jumper/` дают 404,
-а кнопка «✨ Сгенерировать ИИ» вообще не стреляет запросом: она выходит на
-`if (!currentSessionId) return`, а `currentSessionId` появляется только из успешного
-ответа `/api/merge`.
-
-Чтобы фичи заработали на опубликованной странице, бэкенд поднимается отдельно, а во
-фронтенде прописывается его адрес:
-
-```
-GitHub Pages (фронт)  ──HTTPS + CORS──►  Render/Fly (FastAPI, FFmpeg)  ──HTTPS──►  облачная LLM
-```
+[Резервная версия на Pages](https://nedoperedozzz.github.io/mp3-jumper/) работает автономно. Её публикует `03-pages.yml` из `static/`.
 
 ## 1. Кто считает LLM
 
@@ -24,7 +14,7 @@ GitHub Pages (фронт)  ──HTTPS + CORS──►  Render/Fly (FastAPI, FFm
 
 | Режим | Переменные | Где считается | Когда выбрать |
 |---|---|---|---|
-| `LLM_PROVIDER=ollama` (по умолчанию) | `OLLAMA_MODEL` (llama3.2:1b), `OLLAMA_HOST` | твоя машина, где запущен `ollama serve` | локальная разработка, `uvicorn` на ноутбуке |
+| `LLM_PROVIDER=ollama` (по умолчанию) | `OLLAMA_MODEL` (qwen2.5:0.5b), `OLLAMA_HOST` | твоя машина, где запущен `ollama serve` | локальная разработка, `uvicorn` на ноутбуке |
 | `LLM_PROVIDER=openai` | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | провайдер API | любой хостинг, включая Render/Fly free |
 
 `openai` — это «любой OpenAI-совместимый `/chat/completions`», например:
@@ -35,68 +25,46 @@ GitHub Pages (фронт)  ──HTTPS + CORS──►  Render/Fly (FastAPI, FFm
 | Groq | `https://api.groq.com/openai/v1` | `llama-3.2-1b-preview` |
 | DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` |
 
-Локальный Ollama на хостинге заведётся только если в контейнере есть сам Ollama и
-модель (~1,3 ГБ веса, 2–4 ГБ RAM на инференс). На бесплатном тарифе Render (512 MB)
-это невозможно, поэтому для опубликованной версии — облачный API. **Мощности твоего ПК
-при этом не участвуют**: браузер шлёт JSON на бэкенд, а тензодельную работу делает
-провайдер. Если хочется именно «на своём железе» — это вариант `ollama` + локальный
-`uvicorn`, либо Pages-страница с `window.MP3_API_BASE = "http://127.0.0.1:8000"`
-(Chrome разрешает запросы с https-страницы на localhost; работает только там, где
-поднят бэкенд).
+Для GigaChat задайте `LLM_PROVIDER=gigachat`, `GIGACHAT_AUTH_KEY` и при необходимости `GIGACHAT_MODEL`.
+Добавляйте секреты только в **Environment** в панели Render.
+При выборе облачной модели для генерации названия сервер отправляет провайдеру метаданные треков.
 
-Отдельно: раньше при недоступной модели возвращалась строка
-`"Midnight Mix (Fallback)"` со статусом 200 — на опубликованном сайте это выглядело как
-работающая ИИ-функция. Теперь `app/llm.py` бросает `LLMUnavailable`, а
-`POST /api/generate-title` отвечает **503 с текстом причины**. Проверить можно так:
+На Render выбран `LLM_PROVIDER=openai`. Пока не заданы адрес API, ключ и модель, `/api/health` сообщает `llm.configured=false`, а кнопка генерации скрыта. Склейка доступна независимо от модели.
+Если настроенная модель не отвечает, `POST /api/generate-title` возвращает HTTP 503.
 
-```bash
-curl -s https://<backend>.onrender.com/api/health | python3 -m json.tool
-# {"status":"ok","ffmpeg":true,"cors_enabled":true,
-#  "llm":{"provider":"openai","model":"meta-llama/llama-3.2-1b-instruct:free","configured":true,"reason":null}}
-```
+## 2. Обновление и запуск на Render
 
-Если `configured: false`, в `reason` будет список недостающих переменных — фронт
-красиво покажет это в плашке статуса вместо загадочного «Произошла ошибка».
+Сервис подключён через **Public Git Repository** к ветке `master`.
+После отправки изменений на GitHub дождитесь успешной проверки Quality CI.
+В панели Render откройте **mp3-jumper → Manual Deploy → Deploy latest commit**.
+После запуска проверьте хеш коммита, статус **Live** и [ответ API](https://mp3-jumper.onrender.com/api/health).
 
-## 2. Деплой на Render (основной путь, blueprint уже в репо)
+Для отдельной установки используйте [render.yaml](../render.yaml) или создайте Web Service со следующими параметрами.
 
-1. Заведи ключ провайдера (например, OpenRouter → `sk-or-...`).
-2. Render → **New → Blueprint** → выбери `NedoperedoZzz/mp3-jumper`. Render подхватит
-   `render.yaml`: сервис `mp3-jumper-api` из `my_container.dockerfile`.
-3. На шаге настроек впиши `LLM_API_KEY` (в `render.yaml` он помечен `sync: false` —
-   секрет не хранится в git).
-4. После деплоя проверь `https://<service>.onrender.com/api/health`.
-   Если Render не предлагает free-план для `runtime: docker`, в `render.yaml` есть
-   закомментированный вариант `runtime: python` с теми же переменными.
-5. Пропиши адрес во фронтенде: в `static/index.html`
-
-   ```js
-   window.MP3_API_BASE = "https://<service>.onrender.com";
-   ```
-
-   и запушь в `master` — `03-pages.yml` пересоберёт Pages сам (триггер — изменения в `static/`).
+| Параметр | Значение |
+|---|---|
+| Runtime | Docker |
+| Dockerfile Path | `./my_container.dockerfile` |
+| Root Directory | Корень репозитория |
+| Health Check Path | `/api/health` |
+| Регион и тариф | Frankfurt, Free |
 
 Переменные окружения, которые читает приложение:
 
 | Переменная | Назначение | По умолчанию |
 |---|---|---|
 | `ALLOWED_ORIGINS` | список origin'ов через запятую, которым разрешён CORS | пусто = CORS выключен |
-| `LLM_PROVIDER` | `ollama` или `openai` | `ollama` |
-| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | облачной режим | — |
+| `LLM_PROVIDER` | `ollama`, `openai` или `gigachat` | `ollama` |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | облачный режим | — |
 | `LLM_TIMEOUT` | секунды на запрос к модели | `60` |
-| `OLLAMA_MODEL` | имя модели в Ollama | `llama3.2:1b` |
-| `PORT` | порт uvicorn (ставит хостинг) | `8000` |
+| `OLLAMA_MODEL` | имя модели в Ollama | `qwen2.5:0.5b` |
+| `PORT` | порт uvicorn (ставит хостинг) | `10000` в Docker |
 
-### Что нужно знать про бесплатный тариф
+### Ограничения бесплатного тарифа
 
-- **Cold start.** Через ~15 минут простоя сервис засыпает, первый запрос — до минуты.
-  Для демо это ощутимо: `script.js` честно покажет ошибку, повторный клик помогает.
-- **`temp/` эфемерный.** Готовые миксы живут только до перезапуска/пересборки, ссылка
-  `/api/download/<session_id>` после рестарта отдаёт 404. Для долговечности нужен
-  диск или object storage (S3-совместимый).
-- **FFmpeg есть** — он ставится в образе, так что `/api/merge` на free-тарифе работает;
-  «умный» режим (pyCrossfade) на больших файлах упрётся в 512 MB RAM — для хостинга
-  лучше оставлять быстрый режим.
+- После [15 минут простоя](https://render.com/docs/free) сервис засыпает. Запуск может занять около минуты.
+- Входные файлы удаляются после склейки. При следующей склейке сервер очищает каталоги результатов старше часа. Временный диск также сбрасывается при перезапуске.
+- В образе есть FFmpeg и ffprobe. Библиотека pyCrossfade не входит в зависимости. Интерфейс показывает анализ BPM только при `smart=true` в ответе API.
 
 ## 3. Альтернатива: Fly.io
 
@@ -108,24 +76,20 @@ fly deploy
 fly ips allocate-v6   # если нужен IPv6
 ```
 
-В `ALLOWED_ORIGINS` — `https://nedoperedozzz.github.io`. `internal_port` в `fly.toml`
-должен быть `8000` (образ слушает `${PORT}`).
+Задайте в `fly.toml` значение `internal_port`, совпадающее с `PORT` в контейнере.
 
-## 4. Быстрая самопроверка после деплоя
+## 4. Проверка после деплоя
+
+Подготовьте два тестовых MP3 без личных данных. Команда склейки загрузит их на сервер.
 
 ```bash
-BASE=https://<service>.onrender.com
-curl -s "$BASE/api/health"                      # status/ffmpeg/llm
-curl -s -X POST "$BASE/api/merge" -F "files=@test1.mp3" -F "files=@test2.mp3" -F "use_smart=false"
-curl -s -X POST "$BASE/api/generate-title" -F "session_id=<из предыдущего ответа>"
-# Проверка CORS с origin Pages:
-curl -s -o /dev/null -D - -X OPTIONS "$BASE/api/merge" \
-     -H "Origin: https://nedoperedozzz.github.io" \
-     -H "Access-Control-Request-Method: POST" | grep -i access-control
+BASE=https://mp3-jumper.onrender.com
+curl -fsS "$BASE/api/health"
+curl -fsS "$BASE/api/merge" -F "files=@test1.mp3" -F "files=@test2.mp3"
 ```
 
-Ожидаем: `access-control-allow-origin: https://nedoperedozzz.github.io`. Если строки нет —
-`ALLOWED_ORIGINS` не задан или адрес Pages написан с `www`/без слэша иначе.
+В первом ответе ожидаются `status: ok` и `ffmpeg: true`, во втором — `session_id`.
+Подставьте полученный идентификатор в `/api/timestamps/{session_id}` и `/api/download/{session_id}`, чтобы проверить тайм-коды и получить MP3.
 
 ## 5. Тесты
 
