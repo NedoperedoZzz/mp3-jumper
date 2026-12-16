@@ -1,4 +1,5 @@
-import shutil
+import json
+import math
 import subprocess
 from pathlib import Path
 
@@ -13,22 +14,35 @@ except ImportError:
     HAS_PYCROSSFADE = False
 
 
+# FFmpeg определяет тип по содержимому. Например, M4A может называться .mp3.
+INPUT_OPTIONS = ("-protocol_whitelist", "file", "-format_whitelist", "mp3,mov")
+
+
+class InvalidTrack(ValueError):
+    """Не удалось прочитать аудиодорожку одного из входных файлов."""
+
+
 def get_duration(file_path: Path) -> float:
     """Получает длительность аудиофайла в секундах через ffprobe."""
     cmd = [
         "ffprobe",
-        "-f",
-        "mp3",
+        *INPUT_OPTIONS,
         "-v",
         "error",
+        "-select_streams",
+        "a:0",
         "-show_entries",
-        "format=duration",
+        "stream=codec_type:format=duration",
         "-of",
-        "default=noprint_wrappers=1:nokey=1",
+        "json",
         str(file_path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    return float(result.stdout.strip())
+    result = subprocess.run(cmd, capture_output=True, check=True)
+    info = json.loads(result.stdout)
+    duration = float(info.get("format", {}).get("duration", 0))
+    if not info.get("streams") or not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Нет аудиодорожки с известной длительностью")
+    return duration
 
 
 def _merge_with_pycrossfade(
@@ -57,9 +71,15 @@ def _merge_with_ffmpeg_fallback(
     input_files: list[Path], output_file: Path, crossfade_sec: float
 ):
     """Надёжный fallback через чистый FFmpeg, если pyCrossfade не сработал."""
-    cmd = ["ffmpeg", "-y"]
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
     for f in input_files:
-        cmd.extend(["-f", "mp3", "-i", str(f)])
+        cmd.extend([*INPUT_OPTIONS, "-i", str(f)])
+
+    if len(input_files) == 1:
+        # Даже если на входе M4A, результат должен быть настоящим MP3.
+        cmd.extend(["-map", "0:a:0", str(output_file)])
+        subprocess.run(cmd, check=True, capture_output=True)
+        return
 
     filter_parts = []
     for i in range(1, len(input_files)):
@@ -95,7 +115,17 @@ def merge_audio(
     # Считаем тайм-коды
     timestamps = []
     current_time = 0.0
-    durations = [get_duration(f) for f in input_files]
+    durations = []
+    for index, path in enumerate(input_files, start=1):
+        try:
+            durations.append(get_duration(path))
+        except (ValueError, subprocess.CalledProcessError) as exc:
+            if isinstance(exc, subprocess.CalledProcessError) and exc.returncode < 0:
+                raise
+            raise InvalidTrack(
+                f"Не удалось прочитать трек №{index}. "
+                "Проверьте файл или экспортируйте его в MP3 или M4A."
+            ) from exc
     # FFmpeg использует один переход, ограниченный самым коротким треком.
     actual_crossfade = min(crossfade_sec, min(durations) / 2)
     for f, duration in zip(input_files, durations):
@@ -111,11 +141,7 @@ def merge_audio(
         # Для следующего трека отнимаем время перехода
         current_time = end_time - actual_crossfade
 
-    if len(input_files) == 1:
-        shutil.copyfile(input_files[0], output_file)
-        return timestamps
-
-    if use_smart:
+    if use_smart and len(input_files) > 1:
         success = _merge_with_pycrossfade(input_files, output_file, crossfade_sec)
         if success:
             return timestamps

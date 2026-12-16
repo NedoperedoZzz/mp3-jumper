@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.audio import HAS_PYCROSSFADE, merge_audio
+from app.audio import HAS_PYCROSSFADE, InvalidTrack, merge_audio
 from app.llm import LLMUnavailable, generate_mix_title, llm_status
 from app.metadata import extract_metadata, format_prompt_metadata
 
@@ -60,8 +60,8 @@ def health():
 
 @app.post("/api/merge")
 def merge_files(files: list[UploadFile] = File(...), use_smart: str = Form("false")):
-    if any(not (f.filename or "").lower().endswith(".mp3") for f in files):
-        return JSONResponse(status_code=400, content={"error": "Выберите MP3-файлы."})
+    if any(not (f.filename or "").lower().endswith((".mp3", ".m4a")) for f in files):
+        return JSONResponse(status_code=400, content={"error": "Выберите MP3 или M4A."})
 
     # На Render нет постоянного диска. Убираем старые результаты при новой склейке.
     cutoff = time.time() - 3600
@@ -94,9 +94,17 @@ def merge_files(files: list[UploadFile] = File(...), use_smart: str = Form("fals
             times = merge_audio(
                 paths, result / "mix.mp3", use_smart=use_smart.lower() == "true"
             )
-        except (subprocess.CalledProcessError, ValueError):
+        except InvalidTrack as exc:
+            return JSONResponse(status_code=400, content={"error": str(exc)})
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode < 0:
+                return JSONResponse(
+                    status_code=503,
+                    content={"error": "Сервер прервал обработку. Повторите позже."},
+                )
             return JSONResponse(
-                status_code=400, content={"error": "Проверьте содержимое MP3-файлов."}
+                status_code=422,
+                content={"error": "FFmpeg не смог объединить звуковые дорожки."},
             )
         for item, upload in zip(times, files):
             item["track"] = Path(upload.filename).name

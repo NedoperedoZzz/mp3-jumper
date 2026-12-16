@@ -26,12 +26,12 @@
 <body>
     <main class="container">
         <h1>MixMaster 🎵</h1>
-        <p>Добавьте два или больше MP3 и перетащите треки в нужном порядке.</p>
+        <p>Добавьте два или больше файлов MP3 или M4A и перетащите их в нужном порядке.</p>
         <div id="backendStatus" class="backend-status backend-status--checking" role="status">
             Проверяем связь с сервером…
         </div>
-        <input type="file" id="fileInput" accept=".mp3,audio/mpeg" multiple hidden>
-        <button type="button" class="custom-file-upload" id="addBtn">+ Добавить MP3</button>
+        <input type="file" id="fileInput" accept=".mp3,.m4a,audio/mpeg,audio/mp4" multiple hidden>
+        <button type="button" class="custom-file-upload" id="addBtn">+ Добавить треки</button>
         <ul id="fileList" class="drag-list"></ul>
 
         <label id="smartOption" hidden>

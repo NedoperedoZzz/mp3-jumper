@@ -24,7 +24,7 @@ async function checkBackend() {
         document.getElementById('smartOption').hidden = !info.smart;
         badge.className = 'backend-status backend-status--' + (backendOnline ? 'ok' : 'warn');
         badge.textContent = backendOnline
-            ? 'Сервер готов к склейке MP3.'
+            ? 'Сервер на связи. Формат готового микса — MP3.'
             : 'На сервере недоступен FFmpeg. Нажмите здесь, чтобы повторить проверку.';
     } catch {
         backendOnline = false;
@@ -165,7 +165,7 @@ document.getElementById('mergeBtn').addEventListener('click', async () => {
         if (currentSessionId) return; // Микс доступен даже без тайм-кодов.
         busy = false;
         updateControls();
-        alert(`Не получилось склеить: ${err.message}`);
+        alert(`Не получилось склеить. ${err.message}`);
         progress.style.display = 'none';
         btn.style.display = 'block';
     }
